@@ -52,13 +52,22 @@ export function enqueue(payload: EnqueuePayload): Selection {
     .run(selection.id, selection.createdAt, selection.status, JSON.stringify(selection));
   // Opportunistic retention sweep: each enqueue drops applied/delivered
   // rows older than 30 days. Keeps the DB from growing unbounded without a
-  // background job.
-  sweepOld();
+  // background job. A sweep failure must never fail the enqueue itself.
+  try {
+    sweepOld();
+  } catch (err) {
+    console.error("[bridge] retention sweep failed:", err);
+  }
   return selection;
 }
 
-function rowToSelection(row: { payload: string }): Selection {
-  return JSON.parse(row.payload) as Selection;
+function rowToSelection(row: { payload: string }): Selection | null {
+  try {
+    return JSON.parse(row.payload) as Selection;
+  } catch (err) {
+    console.error("[bridge] corrupt selection row, skipping:", err);
+    return null;
+  }
 }
 
 export function getById(id: string): Selection | null {
@@ -76,7 +85,7 @@ export function listPending(limit = DEFAULT_PAGE_SIZE): Selection[] {
       "SELECT payload FROM selections WHERE status = 'pending' ORDER BY created_at DESC LIMIT ?",
     )
     .all(limit) as { payload: string }[];
-  return rows.map(rowToSelection);
+  return rows.map(rowToSelection).filter((s): s is Selection => s !== null);
 }
 
 export function getLatestPending(): Selection | null {
@@ -86,13 +95,22 @@ export function getLatestPending(): Selection | null {
 
 export function setStatus(id: string, status: SelectionStatus): Selection | null {
   const conn = open();
-  const current = getById(id);
-  if (!current) return null;
-  const updated: Selection = { ...current, status };
-  conn
-    .prepare("UPDATE selections SET status = ?, payload = ? WHERE id = ?")
-    .run(status, JSON.stringify(updated), id);
-  return updated;
+  // Read + update atomically so a concurrent request can't interleave
+  // between the SELECT and the UPDATE.
+  const txn = conn.transaction((): Selection | null => {
+    const row = conn.prepare("SELECT payload FROM selections WHERE id = ?").get(id) as
+      | { payload: string }
+      | undefined;
+    if (!row) return null;
+    const current = rowToSelection(row);
+    if (!current) return null;
+    const updated: Selection = { ...current, status };
+    conn
+      .prepare("UPDATE selections SET status = ?, payload = ? WHERE id = ?")
+      .run(status, JSON.stringify(updated), id);
+    return updated;
+  });
+  return txn();
 }
 
 export function clearAll(): number {

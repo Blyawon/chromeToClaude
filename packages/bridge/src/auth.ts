@@ -13,11 +13,23 @@ export function rotateToken(): string {
   return token;
 }
 
+// randomBytes(32).toString("hex") is exactly 64 hex chars; anything else in
+// the token file is corruption (partial write, manual edit) and gets rotated.
+const TOKEN_RE = /^[0-9a-f]{64}$/;
+
 export function loadOrRotateToken(): string {
   if (cachedToken) return cachedToken;
   if (existsSync(TOKEN_PATH)) {
-    cachedToken = readFileSync(TOKEN_PATH, "utf8").trim();
-    if (cachedToken.length >= 32) return cachedToken;
+    try {
+      const fromDisk = readFileSync(TOKEN_PATH, "utf8").trim();
+      if (TOKEN_RE.test(fromDisk)) {
+        cachedToken = fromDisk;
+        return cachedToken;
+      }
+      console.error("[bridge] token file malformed — rotating");
+    } catch (err) {
+      console.error("[bridge] failed to read token file — rotating:", err);
+    }
   }
   return rotateToken();
 }

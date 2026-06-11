@@ -29,15 +29,16 @@ export async function runDaemon(): Promise<void> {
         unlinkSync(PID_PATH);
       } catch {}
     }
-    server.close(() => {
+    let closed = false;
+    const closeOnce = () => {
+      if (closed) return;
+      closed = true;
       closeDatabase();
       process.exit(0);
-    });
+    };
+    server.close(closeOnce);
     // Fallback in case server.close doesn't drain cleanly.
-    setTimeout(() => {
-      closeDatabase();
-      process.exit(0);
-    }, 500).unref();
+    setTimeout(closeOnce, 500).unref();
   };
   process.on("SIGINT", cleanup);
   process.on("SIGTERM", cleanup);

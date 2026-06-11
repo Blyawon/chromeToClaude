@@ -17,12 +17,11 @@ export class Inspector {
     return this.hostEl != null;
   }
 
-  open(target: HTMLElement): void {
-    if (this.isOpen()) {
-      this.apiRef.current = null;
-      this.root?.unmount();
-      this.hostEl?.remove();
-    }
+  open(target: HTMLElement, opts: { startInCommentMode?: boolean } = {}): void {
+    // Full close (revert overlay styles, stop picker, unmount) before
+    // remounting — partially tearing down here used to leak the old picker
+    // session and skip InlineStyleOverlay.revertAll().
+    if (this.isOpen()) this.close();
     this.target = target;
 
     const host = document.createElement("div");
@@ -48,8 +47,11 @@ export class Inspector {
     this.hostEl = host;
     this.shadow = shadow;
 
-    const startPicker = (onPick: (el: HTMLElement) => void) => {
-      this.picker.startReplace(onPick);
+    const startPicker = (
+      onPick: (el: HTMLElement, ev?: MouseEvent) => void,
+      onCancel?: () => void,
+    ) => {
+      this.picker.startReplace(onPick, onCancel);
     };
     const stopPicker = () => this.picker.stop();
     const onClose = () => this.close();
@@ -63,12 +65,17 @@ export class Inspector {
         stopPicker,
         onClose,
         apiRef: this.apiRef,
+        startInCommentMode: opts.startInCommentMode ?? false,
       }),
     );
   }
 
   rePick(): void {
     this.apiRef.current?.rePick();
+  }
+
+  toggleCommentMode(): void {
+    this.apiRef.current?.toggleCommentMode();
   }
 
   close(): void {

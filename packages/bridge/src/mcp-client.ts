@@ -16,12 +16,17 @@ export class DaemonUnavailableError extends Error {
   }
 }
 
+// Loopback calls should be instant; if the daemon hangs we must not block
+// the MCP stdio shim (and therefore Claude's tool call) indefinitely.
+const CALL_TIMEOUT_MS = 10_000;
+
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = loadOrRotateToken();
   let res: Response;
   try {
     res = await fetch(`${DAEMON_BASE_URL}${path}`, {
       ...init,
+      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
       headers: {
         "x-auth-token": token,
         "content-type": "application/json",
@@ -44,12 +49,25 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
       message: `bridge returned ${res.status}: ${text}`,
     });
   }
-  return (await res.json()) as T;
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new DaemonUnavailableError({
+      kind: "http_error",
+      message: "bridge returned malformed JSON",
+    });
+  }
 }
 
 export async function listPending(): Promise<SelectionSummary[]> {
   const body = await call<{ selections: Selection[] }>("/queue?pending=1");
   return body.selections.map(summarize);
+}
+
+/** Full pending selections (incl. screenshots) — used by batch feedback tools. */
+export async function listPendingFull(): Promise<Selection[]> {
+  const body = await call<{ selections: Selection[] }>("/queue?pending=1");
+  return body.selections;
 }
 
 export async function getSelection(id: string): Promise<Selection | null> {
@@ -94,5 +112,7 @@ function summarize(s: Selection): SelectionSummary {
     sourceFile:
       s.framework.type !== "none" ? s.framework.sourceFile : undefined,
     status: s.status,
+    kind: s.kind ?? "selection",
+    commentIndex: s.commentIndex ?? null,
   };
 }

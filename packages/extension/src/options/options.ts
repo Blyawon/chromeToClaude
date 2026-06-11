@@ -15,8 +15,12 @@ function setStatus(msg: string, kind: "" | "ok" | "err" = ""): void {
 }
 
 async function loadToken(): Promise<void> {
-  const obj = await chrome.storage.local.get(TOKEN_KEY);
-  tokenInput.value = typeof obj[TOKEN_KEY] === "string" ? obj[TOKEN_KEY] : "";
+  try {
+    const obj = await chrome.storage.local.get(TOKEN_KEY);
+    tokenInput.value = typeof obj[TOKEN_KEY] === "string" ? obj[TOKEN_KEY] : "";
+  } catch (err) {
+    setStatus(`failed to read stored token (${String(err instanceof Error ? err.message : err)})`, "err");
+  }
 }
 
 async function pair(rotate = false): Promise<void> {
@@ -59,8 +63,13 @@ pairBtn.addEventListener("click", () => void pair(false));
 rotateBtn.addEventListener("click", () => void pair(true));
 pingBtn.addEventListener("click", () => void ping());
 copyBtn.addEventListener("click", async () => {
-  await navigator.clipboard.writeText(tokenInput.value);
-  setStatus("copied", "ok");
+  try {
+    await navigator.clipboard.writeText(tokenInput.value);
+    setStatus("copied", "ok");
+  } catch (err) {
+    // Without this, a denied clipboard permission showed "copied" anyway.
+    setStatus(`copy failed (${String(err instanceof Error ? err.message : err)})`, "err");
+  }
 });
 
 void loadToken();

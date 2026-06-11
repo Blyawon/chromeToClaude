@@ -13,7 +13,7 @@ import {
 } from "../content/transport";
 import { EditHistory, type StyleEdit } from "./lib/history";
 
-export type InspectorMode = "idle" | "picking";
+export type InspectorMode = "idle" | "picking" | "commenting";
 
 export interface QueueItem {
   id: string;
@@ -60,6 +60,11 @@ export function useInspectorStore({ initialTarget }: InspectorStoreOptions) {
   const currentRef = React.useRef<Record<string, string>>({ ...baseline });
   /** The last value that was COMMITTED (pushed to history), used for history dedup. */
   const lastCommitRef = React.useRef<Record<string, string>>({ ...baseline });
+  /** Mirror of `baseline` for callbacks. Closing over the `baseline` state
+   * directly made setStyle/commitStyle/applyEdit read a stale snapshot when
+   * the target switched between renders. */
+  const baselineRef = React.useRef(baseline);
+  baselineRef.current = baseline;
 
   const bumpHistory = () => setHistoryVersion((v) => v + 1);
 
@@ -70,6 +75,7 @@ export function useInspectorStore({ initialTarget }: InspectorStoreOptions) {
     historyRef.current.clear();
     currentRef.current = { ...snap };
     lastCommitRef.current = { ...snap };
+    baselineRef.current = snap;
     setTargetRaw(next);
     setBaseline(snap);
     setEdited(snap);
@@ -77,52 +83,35 @@ export function useInspectorStore({ initialTarget }: InspectorStoreOptions) {
     bumpHistory();
   }, []);
 
-  const setStyle = React.useCallback(
-    (prop: string, value: string) => {
-      currentRef.current[prop] = value;
-      setEdited((prev) => {
-        if (prev[prop] === value) return prev;
-        return { ...prev, [prop]: value };
-      });
-      const base = baseline[prop] ?? "";
-      if (overlayRef.current) {
-        if (value !== base) {
-          overlayRef.current.set(prop, value);
-        } else {
-          overlayRef.current.set(prop, base);
-        }
-      }
-    },
-    [baseline],
-  );
+  const setStyle = React.useCallback((prop: string, value: string) => {
+    currentRef.current[prop] = value;
+    setEdited((prev) => {
+      if (prev[prop] === value) return prev;
+      return { ...prev, [prop]: value };
+    });
+    overlayRef.current?.set(prop, value);
+  }, []);
 
-  const commitStyle = React.useCallback(
-    (prop: string, value: string) => {
-      const prev = lastCommitRef.current[prop] ?? baseline[prop] ?? "";
-      if (prev === value) return;
-      historyRef.current.push({
-        prop,
-        oldValue: prev,
-        newValue: value,
-        timestamp: Date.now(),
-      });
-      lastCommitRef.current[prop] = value;
-      bumpHistory();
-    },
-    [baseline],
-  );
+  const commitStyle = React.useCallback((prop: string, value: string) => {
+    const prev = lastCommitRef.current[prop] ?? baselineRef.current[prop] ?? "";
+    if (prev === value) return;
+    historyRef.current.push({
+      prop,
+      oldValue: prev,
+      newValue: value,
+      timestamp: Date.now(),
+    });
+    lastCommitRef.current[prop] = value;
+    bumpHistory();
+  }, []);
 
-  const applyEdit = React.useCallback(
-    (edit: StyleEdit, direction: "old" | "new") => {
-      const value = direction === "old" ? edit.oldValue : edit.newValue;
-      const base = baseline[edit.prop] ?? "";
-      setEdited((prev) => ({ ...prev, [edit.prop]: value }));
-      overlayRef.current?.set(edit.prop, value === base ? base : value);
-      currentRef.current[edit.prop] = value;
-      lastCommitRef.current[edit.prop] = value;
-    },
-    [baseline],
-  );
+  const applyEdit = React.useCallback((edit: StyleEdit, direction: "old" | "new") => {
+    const value = direction === "old" ? edit.oldValue : edit.newValue;
+    setEdited((prev) => ({ ...prev, [edit.prop]: value }));
+    overlayRef.current?.set(edit.prop, value);
+    currentRef.current[edit.prop] = value;
+    lastCommitRef.current[edit.prop] = value;
+  }, []);
 
   const undo = React.useCallback(() => {
     const top = historyRef.current.undo();
@@ -140,29 +129,27 @@ export function useInspectorStore({ initialTarget }: InspectorStoreOptions) {
     return true;
   }, [applyEdit]);
 
-  const resetStyle = React.useCallback(
-    (prop: string) => {
-      const base = baseline[prop] ?? "";
-      const current = currentRef.current[prop] ?? base;
-      if (current === base) return;
-      historyRef.current.push({
-        prop,
-        oldValue: current,
-        newValue: base,
-        timestamp: Date.now(),
-      });
-      currentRef.current[prop] = base;
-      lastCommitRef.current[prop] = base;
-      setEdited((prev) => ({ ...prev, [prop]: base }));
-      overlayRef.current?.set(prop, base);
-      bumpHistory();
-    },
-    [baseline],
-  );
+  const resetStyle = React.useCallback((prop: string) => {
+    const base = baselineRef.current[prop] ?? "";
+    const current = currentRef.current[prop] ?? base;
+    if (current === base) return;
+    historyRef.current.push({
+      prop,
+      oldValue: current,
+      newValue: base,
+      timestamp: Date.now(),
+    });
+    currentRef.current[prop] = base;
+    lastCommitRef.current[prop] = base;
+    setEdited((prev) => ({ ...prev, [prop]: base }));
+    overlayRef.current?.set(prop, base);
+    bumpHistory();
+  }, []);
 
   const resetAll = React.useCallback(() => {
-    for (const prop of Object.keys(baseline)) {
-      const base = baseline[prop] ?? "";
+    const snapshot = baselineRef.current;
+    for (const prop of Object.keys(snapshot)) {
+      const base = snapshot[prop] ?? "";
       const current = currentRef.current[prop] ?? base;
       if (current !== base) {
         historyRef.current.push({
@@ -176,9 +163,9 @@ export function useInspectorStore({ initialTarget }: InspectorStoreOptions) {
         overlayRef.current?.set(prop, base);
       }
     }
-    setEdited({ ...baseline });
+    setEdited({ ...snapshot });
     bumpHistory();
-  }, [baseline]);
+  }, []);
 
   React.useEffect(() => {
     return () => {
@@ -246,14 +233,14 @@ export function useInspectorStore({ initialTarget }: InspectorStoreOptions) {
   }, []);
 
   const sendQueue = React.useCallback(async (): Promise<
-    | { ok: true; sent: number; ids: string[] }
-    | { ok: false; error: string; sent: number; ids: string[] }
+    | { ok: true; sent: number; failed: number; ids: string[] }
+    | { ok: false; error: string; sent: number; failed: number; ids: string[] }
   > => {
     // Snapshot via functional read so concurrent addToQueue calls during the
     // async send aren't clobbered when we reconcile below.
     const snapshot = queueRef.current;
     if (snapshot.length === 0) {
-      return { ok: false, error: "queue is empty", sent: 0, ids: [] };
+      return { ok: false, error: "queue is empty", sent: 0, failed: 0, ids: [] };
     }
     const health = await checkDaemonHealth();
     if (!health.ok) {
@@ -261,33 +248,36 @@ export function useInspectorStore({ initialTarget }: InspectorStoreOptions) {
         ok: false,
         error: "daemon offline — run `chrome-to-claude start`",
         sent: 0,
+        failed: snapshot.length,
         ids: [],
       };
     }
     const ids: string[] = [];
     const sentLocalIds = new Set<string>();
-    const failedLocalIds = new Set<string>();
+    let firstError: string | null = null;
     for (const item of snapshot) {
       const res = await sendToDaemon(item.payload);
       if (res.ok) {
         ids.push(res.id);
         sentLocalIds.add(item.id);
-      } else {
-        failedLocalIds.add(item.id);
+      } else if (!firstError) {
+        firstError = res.error;
       }
     }
     // Reconcile: remove items we successfully sent; keep everything else
     // (including items the user added during the send).
     setQueue((q) => q.filter((it) => !sentLocalIds.has(it.id)));
-    if (failedLocalIds.size > 0) {
+    const failed = snapshot.length - sentLocalIds.size;
+    if (failed > 0) {
       return {
         ok: false,
-        error: "some items failed to send",
+        error: `${failed} of ${snapshot.length} failed to send${firstError ? ` (${firstError})` : ""}`,
         sent: ids.length,
+        failed,
         ids,
       };
     }
-    return { ok: true, sent: ids.length, ids };
+    return { ok: true, sent: ids.length, failed: 0, ids };
   }, []);
 
   // `historyRef.current` is mutated imperatively; we use `historyVersion` as

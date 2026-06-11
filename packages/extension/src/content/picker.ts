@@ -1,4 +1,7 @@
-type PickCallback = (el: HTMLElement) => void;
+type PickCallback = (el: HTMLElement, ev?: MouseEvent) => void;
+
+/** Attribute set on every piece of our own UI so the picker never targets it. */
+const OWN_UI_ATTR = "data-chrome-to-claude";
 
 export class Picker {
   private active = false;
@@ -8,31 +11,41 @@ export class Picker {
   private onPick: PickCallback | null = null;
   private onCancel: (() => void) | null = null;
   private lastHovered: HTMLElement | null = null;
+  private priorCursor = "";
+  private rafId: number | null = null;
 
   private onMove = (e: MouseEvent) => this.handleMove(e);
   private onClick = (e: MouseEvent) => this.handleClick(e);
   private onKey = (e: KeyboardEvent) => this.handleKey(e);
+  // Keep the highlight glued to the element while the page scrolls/resizes
+  // under the frozen cursor.
+  private onReflow = () => this.scheduleRedraw();
 
   isActive(): boolean {
     return this.active;
   }
 
   start(onPick: PickCallback): void {
-    if (this.active) return;
+    if (this.active) this.stop({ silent: true });
     this.active = true;
     this.onPick = onPick;
     this.mountHighlight();
     document.addEventListener("mousemove", this.onMove, true);
     document.addEventListener("click", this.onClick, true);
     document.addEventListener("keydown", this.onKey, true);
+    window.addEventListener("scroll", this.onReflow, { capture: true, passive: true });
+    window.addEventListener("resize", this.onReflow);
+    this.priorCursor = document.documentElement.style.cursor;
     document.documentElement.style.cursor = "crosshair";
   }
 
   // Same as start(), but the caller is expected to manage its own open UI.
   // Escape cancels without invoking the callback.
   startReplace(onPick: PickCallback, onCancel?: () => void): void {
-    this.onCancel = onCancel ?? null;
+    if (this.active) this.stop({ silent: true });
     this.start(onPick);
+    // Assign after start() — start() routes through stop(), which clears it.
+    this.onCancel = onCancel ?? null;
   }
 
   stop(opts: { silent?: boolean } = {}): void {
@@ -44,7 +57,14 @@ export class Picker {
     document.removeEventListener("mousemove", this.onMove, true);
     document.removeEventListener("click", this.onClick, true);
     document.removeEventListener("keydown", this.onKey, true);
-    document.documentElement.style.cursor = "";
+    window.removeEventListener("scroll", this.onReflow, { capture: true } as EventListenerOptions);
+    window.removeEventListener("resize", this.onReflow);
+    if (this.rafId != null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    document.documentElement.style.cursor = this.priorCursor;
+    this.priorCursor = "";
     this.unmountHighlight();
     this.lastHovered = null;
     if (!opts.silent) cancel?.();
@@ -60,6 +80,7 @@ export class Picker {
     host.style.left = "0";
     host.style.width = "0";
     host.style.height = "0";
+    host.setAttribute(OWN_UI_ATTR, "");
     const shadow = host.attachShadow({ mode: "closed" });
     const box = document.createElement("div");
     box.style.position = "fixed";
@@ -85,6 +106,15 @@ export class Picker {
 
   private targetFromEvent(e: MouseEvent): HTMLElement | null {
     const path = e.composedPath();
+    // If the event passed through any of our own UI hosts (inspector panel,
+    // pin layer, highlight), the click is ours — don't treat it as a pick.
+    // The shadow-DOM internals appear in the path BEFORE their host, so this
+    // must be a full-path scan, not a first-match walk.
+    for (const node of path) {
+      if (node instanceof HTMLElement && node !== this.hostEl && node.hasAttribute(OWN_UI_ATTR)) {
+        return null;
+      }
+    }
     for (const node of path) {
       if (node instanceof HTMLElement && node !== this.hostEl) {
         return node;
@@ -109,14 +139,30 @@ export class Picker {
     e.stopImmediatePropagation();
     const cb = this.onPick;
     this.stop({ silent: true });
-    cb?.(el);
+    cb?.(el, e);
   }
 
   private handleKey(e: KeyboardEvent): void {
     if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();
       this.stop();
     }
+  }
+
+  private scheduleRedraw(): void {
+    if (this.rafId != null) return;
+    this.rafId = requestAnimationFrame(() => {
+      this.rafId = null;
+      const el = this.lastHovered;
+      if (!el) return;
+      if (!el.isConnected) {
+        this.lastHovered = null;
+        if (this.highlight) this.highlight.style.display = "none";
+        return;
+      }
+      this.drawHighlight(el);
+    });
   }
 
   private drawHighlight(el: HTMLElement): void {

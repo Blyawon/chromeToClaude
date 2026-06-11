@@ -5,9 +5,13 @@ import { PID_PATH } from "./paths.ts";
 import { loadOrRotateToken, rotateToken } from "./auth.ts";
 import { runDaemon } from "./daemon.ts";
 
+const CLI_FETCH_TIMEOUT_MS = 5_000;
+
 async function cmdStatus(): Promise<number> {
   try {
-    const res = await fetch(`${DAEMON_BASE_URL}/health`);
+    const res = await fetch(`${DAEMON_BASE_URL}/health`, {
+      signal: AbortSignal.timeout(CLI_FETCH_TIMEOUT_MS),
+    });
     const body = (await res.json()) as { ok: boolean; version: string; queueSize: number };
     console.log(`daemon running at ${DAEMON_BASE_URL}`);
     console.log(`  version: ${body.version}`);
@@ -40,6 +44,7 @@ async function cmdClear(): Promise<number> {
     const res = await fetch(`${DAEMON_BASE_URL}/clear`, {
       method: "POST",
       headers: { "x-auth-token": token },
+      signal: AbortSignal.timeout(CLI_FETCH_TIMEOUT_MS),
     });
     if (!res.ok) {
       console.error(`failed: ${res.status}`);

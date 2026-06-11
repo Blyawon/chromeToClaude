@@ -4,6 +4,7 @@ import {
   getLatest,
   getSelection,
   listPending,
+  listPendingFull,
   markApplied,
   markDelivered,
 } from "./mcp-client.ts";
@@ -18,27 +19,35 @@ export type McpToolResult = {
 };
 
 function formatSummary(s: SelectionSummary): string {
+  const isComment = s.kind === "comment";
   const parts = [
     `id: ${s.id}`,
+    `type: ${isComment ? `comment${s.commentIndex != null ? ` #${s.commentIndex}` : ""}` : "selection"}`,
     `status: ${s.status}`,
     `created: ${new Date(s.createdAt).toISOString()}`,
     `url: ${s.url}`,
   ];
   if (s.componentName) parts.push(`component: ${s.componentName}`);
   if (s.sourceFile) parts.push(`source: ${s.sourceFile}`);
-  parts.push(`prompt: ${s.prompt}`);
+  parts.push(`${isComment ? "comment" : "prompt"}: ${s.prompt}`);
   return parts.join("\n");
 }
 
 function formatSelection(s: Selection): string {
+  const isComment = s.kind === "comment";
   const lines: string[] = [];
-  lines.push(`# Browser selection ${s.id}`);
+  if (isComment) {
+    const n = s.commentIndex != null ? ` #${s.commentIndex}` : "";
+    lines.push(`# Page feedback comment${n} (${s.id})`);
+  } else {
+    lines.push(`# Browser selection ${s.id}`);
+  }
   lines.push(`Status: ${s.status}`);
   lines.push(`Created: ${new Date(s.createdAt).toISOString()}`);
   lines.push(`URL: ${s.url}`);
   lines.push(`Page title: ${s.title}`);
   lines.push("");
-  lines.push(`## User prompt`);
+  lines.push(isComment ? `## Comment` : `## User prompt`);
   lines.push(s.prompt || "(no prompt)");
   lines.push("");
   lines.push(`## Element`);
@@ -49,6 +58,13 @@ function formatSelection(s: Selection): string {
   lines.push(
     `- bounding box: ${s.boundingBox.x},${s.boundingBox.y} ${s.boundingBox.w}×${s.boundingBox.h}`,
   );
+  if (isComment && s.anchor) {
+    lines.push(
+      `- comment pinned at ${Math.round(s.anchor.xPct * 100)}% across, ` +
+        `${Math.round(s.anchor.yPct * 100)}% down within this element` +
+        (s.screenshotPng ? " (numbered marker drawn on the screenshot)" : ""),
+    );
+  }
   if (s.textContent) {
     lines.push(`- text: ${JSON.stringify(s.textContent.slice(0, 200))}`);
   }
@@ -167,6 +183,19 @@ export const toolDefinitions = [
     },
   },
   {
+    name: "get_pending_feedback",
+    description:
+      "Fetch ALL pending browser feedback at once — Figma-style page comments and element selections — " +
+      "grouped by page and ordered by comment number, each with its screenshot. Use when the user says " +
+      "'implement my page feedback / comments'. Marks everything returned as delivered. " +
+      "Call mark_applied with each id after implementing it.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
     name: "mark_applied",
     description:
       "Mark a queued selection as applied — call this after you have edited the source code for it, " +
@@ -224,6 +253,60 @@ export async function runTool(name: string, args: Record<string, unknown>): Prom
         }
         const markErr = await tryMarkDelivered(sel.id);
         return { content: selectionContent(sel, markErr) };
+      }
+      case "get_pending_feedback": {
+        const pending = await listPendingFull();
+        if (pending.length === 0) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: "No pending browser feedback. Drop comments or pick elements in Chrome first.",
+              },
+            ],
+          };
+        }
+        // Oldest first so feedback reads in the order the user created it;
+        // within a page, comments sort by their pin number.
+        const byUrl = new Map<string, Selection[]>();
+        for (const sel of pending) {
+          const list = byUrl.get(sel.url) ?? [];
+          list.push(sel);
+          byUrl.set(sel.url, list);
+        }
+        const content: McpContent[] = [];
+        const ids: string[] = [];
+        const markErrors: string[] = [];
+        for (const [url, items] of byUrl) {
+          items.sort((a, b) => {
+            const an = a.commentIndex ?? Number.MAX_SAFE_INTEGER;
+            const bn = b.commentIndex ?? Number.MAX_SAFE_INTEGER;
+            return an !== bn ? an - bn : a.createdAt - b.createdAt;
+          });
+          content.push({
+            type: "text",
+            text: `# Feedback for ${url} — ${items.length} item${items.length === 1 ? "" : "s"}`,
+          });
+          for (const sel of items) {
+            ids.push(sel.id);
+            content.push({ type: "text", text: formatSelection(sel) });
+            if (sel.screenshotPng) {
+              content.push({ type: "image", data: sel.screenshotPng, mimeType: "image/png" });
+            }
+            const markErr = await tryMarkDelivered(sel.id);
+            if (markErr) markErrors.push(`${sel.id}: ${markErr}`);
+          }
+        }
+        const footer = [
+          `Implement each item above, then call mark_applied for each id: ${ids.join(", ")}.`,
+        ];
+        if (markErrors.length) {
+          footer.push(
+            `Note: failed to mark ${markErrors.length} item(s) as delivered — the queue may still show them as pending.`,
+          );
+        }
+        content.push({ type: "text", text: footer.join("\n") });
+        return { content };
       }
       case "mark_applied": {
         const id = String(args.id ?? "");

@@ -19,17 +19,28 @@ export function DaemonBanner() {
     setOnline(res.ok);
   }, []);
 
-  // Read `online` via a ref inside the interval so we don't reinstall the
-  // timer every time the value flips.
+  // Poll in both directions: fast (3 s) while offline so the banner clears
+  // quickly once the daemon starts, slow (15 s) while online so a daemon
+  // that died doesn't keep showing as healthy until the next failed send.
   const onlineRef = React.useRef(online);
   onlineRef.current = online;
 
   React.useEffect(() => {
     void check();
-    const id = setInterval(() => {
-      if (onlineRef.current === false) void check();
-    }, 3000);
-    return () => clearInterval(id);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const loop = () => {
+      timer = setTimeout(async () => {
+        if (cancelled) return;
+        await check();
+        if (!cancelled) loop();
+      }, onlineRef.current === false ? 3000 : 15000);
+    };
+    loop();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [check]);
 
   const copy = async () => {

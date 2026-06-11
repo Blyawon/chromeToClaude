@@ -234,6 +234,33 @@ When you Send:
 Selections survive daemon restarts — SQLite is the source of truth.
 Applied / delivered rows are swept 30 days after creation.
 
+## Comment mode (Figma-style feedback pins)
+
+Press **`C`** (panel open, focus outside a text field), hit the
+💬 button in the header, or use the global `Ctrl+Shift+C` /
+`⌘⇧C` command to enter **comment mode**:
+
+1. Click anywhere on the page — a numbered pin drops on the element under
+   the cursor, anchored to the exact spot inside it (it tracks the element
+   through scrolling, resizes, and re-renders).
+2. A composer bubble opens next to the pin: type your feedback, **⌘↩** or
+   **Save** to keep it, **Esc** to discard. You stay in comment mode and
+   can keep dropping pins until you press **Esc** with no composer open.
+3. Pins persist per page URL in `chrome.storage.local` — reload the page
+   and they come back. Click a pin to edit; hover for a preview; resolve
+   or delete from the bubble or from the **Comments** section in the panel.
+4. **Send N comments to Claude** sends every unresolved comment through
+   the bridge in one batch — each with its element context, anchor
+   position, and a screenshot with the numbered marker drawn on it.
+   Sent comments flip to resolved (✓).
+
+Then tell Claude **"implement my page feedback"** — it calls
+`get_pending_feedback`, receives the numbered list grouped by page
+(text + annotated screenshots), and edits the code.
+
+Pins on elements that no longer exist turn amber (detached); they still
+send with the element snapshot captured at placement time.
+
 ## Talking to Claude
 
 Once the extension has enqueued your selection, switch to your Claude
@@ -261,9 +288,10 @@ showing up as pending.
 
 | Tool                       | Args                 | What it returns                                                                                         |
 | -------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------- |
-| `list_pending_selections`  | none                 | Text summary of every pending selection (id, prompt, framework, component name).                        |
+| `list_pending_selections`  | none                 | Text summary of every pending selection / comment (id, type, prompt, framework, component name).        |
 | `get_selection`            | `{ id: string }`     | Full context for one selection: text block + cropped PNG. Automatically marks the item as `delivered`.  |
 | `get_latest_selection`     | none                 | Same as `get_selection` but for the most recent pending item.                                           |
+| `get_pending_feedback`     | none                 | ALL pending comments + selections at once, grouped by page, ordered by pin number, with screenshots. Marks everything `delivered`. |
 | `mark_applied`             | `{ id: string }`     | Marks a selection as `applied` (stops showing as pending).                                              |
 | `clear_browser_queue`      | none                 | Deletes every queued row. Destructive — Claude will confirm before calling.                             |
 
@@ -317,12 +345,14 @@ block — it can literally see the element in its current state.
 | Shortcut            | Action                                          |
 | ------------------- | ----------------------------------------------- |
 | `⌘⇧E` / `Ctrl+⇧E`   | Toggle picker (global — works outside the app)  |
+| `⌘⇧C` / `Ctrl+⇧C`   | Toggle comment mode (global)                    |
+| `C`                 | Toggle comment mode (panel focused, not typing) |
 | `⌘K`                | Open command palette                            |
 | `?`                 | Show / hide the shortcut overlay                |
 | `⌘↩`                | Add current prompt to queue                     |
 | `⌘⇧↩`               | Send everything in the queue to Claude          |
 | `⌘Z` / `⌘⇧Z` / `⌘Y` | Undo / redo the last style edit                 |
-| `Escape`            | Close command palette / overlay / cancel pick   |
+| `Escape`            | Close palette / composer / overlay / cancel pick / exit comment mode |
 
 All modifier names here are macOS — on Windows / Linux, `⌘` is `Ctrl`.
 

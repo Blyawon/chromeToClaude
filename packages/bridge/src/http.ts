@@ -78,10 +78,16 @@ async function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+class BadRequestError extends Error {}
+
 async function readJson<T>(req: IncomingMessage): Promise<T> {
   const body = await readBody(req);
   if (!body) return {} as T;
-  return JSON.parse(body) as T;
+  try {
+    return JSON.parse(body) as T;
+  } catch {
+    throw new BadRequestError("invalid JSON body");
+  }
 }
 
 function gateExtension(req: IncomingMessage): string | null {
@@ -215,9 +221,17 @@ export function startHttpServer() {
 
       sendJson(res, 404, { error: "not_found" }, cors);
     } catch (err) {
+      if (err instanceof BadRequestError) {
+        sendJson(res, 400, { error: "bad_request", reason: err.message }, cors);
+        return;
+      }
       // Log full detail locally; don't leak paths / sql error text to clients.
       console.error("[bridge] server error:", err);
-      sendJson(res, 500, { error: "internal" }, cors);
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: "internal" }, cors);
+      } else {
+        res.destroy();
+      }
     }
   });
 

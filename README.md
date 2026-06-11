@@ -2,9 +2,15 @@
 
 Click any element on any webpage, edit its computed styles live, type a short
 instruction, and your active Claude chat picks it up and edits the source
-code. An MCP bridge + Chrome extension with live style editing, framework
-introspection (React / Vue / Svelte), and a batched queue for turning a
-browsing session into a single prompt.
+code. An MCP bridge + Chrome extension with live style editing, Figma-style
+comment pins, framework introspection (React / Vue / Svelte), and a batched
+queue for turning a browsing session into a single prompt.
+
+**Comment mode**: press `C` (or `⌘⇧C` from anywhere) and click around the
+page to drop numbered feedback pins — exactly like commenting in Figma.
+Pins anchor to elements, survive reloads, and "Send to Claude" delivers the
+whole numbered feedback list (with marker-annotated screenshots) in one
+batch; Claude implements it via the `get_pending_feedback` MCP tool.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐

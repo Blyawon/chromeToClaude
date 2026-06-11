@@ -77,7 +77,10 @@ export function useHotkey(
 
   React.useEffect(() => {
     if (!enabled) return;
-    const patterns = Array.isArray(pattern) ? pattern : [pattern];
+    // Derive patterns from the dependency-tracked string, not the `pattern`
+    // prop — callers pass fresh array literals each render, and closing over
+    // them while only depending on `patternKey` invites stale-closure bugs.
+    const patterns = patternKey.split("|");
 
     const onKey = (e: Event) => {
       const ke = e as KeyboardEvent;

@@ -50,3 +50,43 @@ export async function sendToDaemon(payload: EnqueuePayload): Promise<SendResult>
   );
   return res ?? { ok: false, error: "no response" };
 }
+
+export type BatchSendItem = {
+  payload: EnqueuePayload;
+  /** Pin position in viewport CSS px + the pin's display number, drawn onto the screenshot. */
+  pinMarker?: { vx: number; vy: number; number: number };
+};
+
+export type BatchSendResult = {
+  ok: boolean;
+  sent: number;
+  failed: number;
+  ids: string[];
+  results: Array<{ ok: true; id: string } | { ok: false; error: string }>;
+  error?: string;
+};
+
+const BATCH_TIMEOUT_MS = 60_000;
+
+/** Send several payloads at once. The service worker captures ONE screenshot
+ * and crops every item from it, sidestepping captureVisibleTab rate limits. */
+export async function sendBatchToDaemon(items: BatchSendItem[]): Promise<BatchSendResult> {
+  const timeoutResult: BatchSendResult = {
+    ok: false,
+    sent: 0,
+    failed: items.length,
+    ids: [],
+    results: items.map(() => ({ ok: false as const, error: "timeout" })),
+    error: "timeout",
+  };
+  const res = await sendWithTimeout<BatchSendResult | undefined>(
+    {
+      type: "enqueue-batch",
+      items,
+      dpr: window.devicePixelRatio || 1,
+    },
+    BATCH_TIMEOUT_MS,
+    timeoutResult,
+  );
+  return res ?? timeoutResult;
+}
