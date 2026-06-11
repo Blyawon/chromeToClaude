@@ -161,7 +161,14 @@ export function startHttpServer() {
       if (path === "/queue" && req.method === "GET") {
         const reason = gateLoopback(req);
         if (reason) return unauthorized(res, reason, cors);
-        sendJson(res, 200, { selections: listPending() }, cors);
+        // Optional ?limit= (1..200); the batch feedback tool asks for more
+        // than the default page so large comment sets aren't truncated.
+        const limitParam = url.searchParams.get("limit");
+        const rawLimit = limitParam === null ? NaN : Number(limitParam);
+        const limit = Number.isFinite(rawLimit)
+          ? Math.max(1, Math.min(200, Math.floor(rawLimit)))
+          : undefined;
+        sendJson(res, 200, { selections: listPending(limit) }, cors);
         return;
       }
 

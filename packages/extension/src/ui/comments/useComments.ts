@@ -294,19 +294,17 @@ export function useComments() {
   /** Close the composer; a never-saved (empty-text) pin is dropped — the
    * single owner of the cancel semantics, shared by the composer's Cancel /
    * Esc and the panel-level Escape chain. */
+  const activePinIdRef = React.useRef(activePinId);
+  activePinIdRef.current = activePinId;
   const cancelActivePin = React.useCallback(() => {
-    setActivePinId((cur) => {
-      if (cur) {
-        const pin = pinsRef.current.find((p) => p.id === cur);
-        if (pin && !pin.text.trim()) {
-          elementCacheRef.current.delete(cur);
-          setPins((p) => p.filter((it) => it.id !== cur));
-          persistSoon();
-        }
-      }
-      return null;
-    });
-  }, [persistSoon]);
+    const cur = activePinIdRef.current;
+    const pin = cur ? pinsRef.current.find((p) => p.id === cur) : undefined;
+    if (cur && pin && !pin.text.trim()) {
+      deletePin(cur); // also clears activePinId
+    } else {
+      setActivePinId(null);
+    }
+  }, [deletePin]);
 
   const clearPage = React.useCallback(() => {
     elementCacheRef.current.clear();

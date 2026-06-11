@@ -26,17 +26,17 @@ export function DaemonBanner() {
   onlineRef.current = online;
 
   React.useEffect(() => {
-    void check();
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
-    const loop = () => {
-      timer = setTimeout(async () => {
-        if (cancelled) return;
-        await check();
-        if (!cancelled) loop();
-      }, onlineRef.current === false ? 3000 : 15000);
+    // Await each check before choosing the next delay — scheduling first
+    // would read the pre-check status and wait 15 s for the first retry
+    // when the daemon is down at mount.
+    const run = async () => {
+      await check();
+      if (cancelled) return;
+      timer = setTimeout(run, onlineRef.current === false ? 3000 : 15000);
     };
-    loop();
+    void run();
     return () => {
       cancelled = true;
       clearTimeout(timer);

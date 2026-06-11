@@ -66,7 +66,7 @@ export async function listPending(): Promise<SelectionSummary[]> {
 
 /** Full pending selections (incl. screenshots) — used by batch feedback tools. */
 export async function listPendingFull(): Promise<Selection[]> {
-  const body = await call<{ selections: Selection[] }>("/queue?pending=1");
+  const body = await call<{ selections: Selection[] }>("/queue?pending=1&limit=200");
   return body.selections;
 }
 

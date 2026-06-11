@@ -229,6 +229,9 @@ export function validateEnqueuePayload(raw: unknown): ValidateResult {
     if (typeof a !== "object" || !isFiniteNumber(a.xPct) || !isFiniteNumber(a.yPct)) {
       return { ok: false, error: "anchor must be {xPct,yPct} of finite numbers" };
     }
+    if (a.xPct < 0 || a.xPct > 1 || a.yPct < 0 || a.yPct > 1) {
+      return { ok: false, error: "anchor fractions must be within [0,1]" };
+    }
   }
   if (
     p.commentIndex !== undefined &&
