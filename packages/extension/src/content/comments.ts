@@ -143,14 +143,15 @@ export async function savePageComments(page: PageComments, key = pageKey()): Pro
       })),
     };
   }
-  // Evict the oldest pages once over the cap.
+  // Evict the oldest pages once over the cap. Timestamps are precomputed so
+  // the sort comparator doesn't rescan every page's pin list (O(n log n)
+  // instead of O(n² · pins)).
   const keys = Object.keys(s.byPage);
   if (keys.length > MAX_PAGES) {
-    const oldestFirst = keys.sort((a, b) => {
-      const aT = Math.max(0, ...s.byPage[a].pins.map((p) => p.updatedAt));
-      const bT = Math.max(0, ...s.byPage[b].pins.map((p) => p.updatedAt));
-      return aT - bT;
-    });
+    const lastTouched = new Map(
+      keys.map((k) => [k, Math.max(0, ...s.byPage[k].pins.map((p) => p.updatedAt))]),
+    );
+    const oldestFirst = keys.sort((a, b) => lastTouched.get(a)! - lastTouched.get(b)!);
     for (const k of oldestFirst.slice(0, keys.length - MAX_PAGES)) {
       delete s.byPage[k];
     }

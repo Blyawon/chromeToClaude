@@ -167,7 +167,7 @@ export function App({
   // NOTE: `store` itself is a fresh object every render — depend only on the
   // stable pieces, or this effect would re-arm the picker on every render.
   const { mode, setMode } = store;
-  const { placePin, activePinId: activeCommentId, setActivePinId } = comments;
+  const { placePin, activePinId: activeCommentId } = comments;
   React.useEffect(() => {
     if (mode !== "commenting") return;
     if (activeCommentId) {
@@ -303,19 +303,12 @@ export function App({
         return;
       }
       if (activeCommentId) {
-        // This fires in capture phase, before the composer's own key handler
-        // — replicate its cancel semantics (abandoning an empty pin drops it).
-        const pin = comments.pins.find((p) => p.id === activeCommentId);
-        if (pin && !pin.text.trim()) comments.deletePin(activeCommentId);
-        else setActivePinId(null);
+        // Fires in capture phase, before the composer's own key handler —
+        // cancelActivePin owns the "drop never-saved pins" semantics.
+        comments.cancelActivePin();
         return;
       }
-      if (store.mode === "commenting") {
-        stopPicker();
-        store.setMode("idle");
-        return;
-      }
-      if (store.mode === "picking") {
+      if (store.mode !== "idle") {
         stopPicker();
         store.setMode("idle");
         return;

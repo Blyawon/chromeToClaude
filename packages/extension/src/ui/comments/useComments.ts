@@ -102,7 +102,6 @@ export function useComments() {
   const [positions, setPositions] = React.useState<Record<string, PinPosition>>({});
   const [activePinId, setActivePinId] = React.useState<string | null>(null);
   const [sending, setSending] = React.useState(false);
-  const [loaded, setLoaded] = React.useState(false);
 
   const pinsRef = React.useRef(pins);
   pinsRef.current = pins;
@@ -134,7 +133,6 @@ export function useComments() {
     nextNumberRef.current = page.nextNumber;
     setPins(page.pins);
     setActivePinId(null);
-    setLoaded(true);
   }, []);
 
   React.useEffect(() => {
@@ -164,8 +162,28 @@ export function useComments() {
     if (!positionsEqual(positionsRef.current, next)) setPositions(next);
   }, []);
 
+  // SPA URL watcher — always on (cheap string compare): pushState fires no
+  // event a content script can see, and pins for the new route must load
+  // even when the current route has none.
+  React.useEffect(() => {
+    const checkUrl = () => {
+      if (pageKey() !== pageKeyRef.current) void loadForCurrentPage();
+    };
+    window.addEventListener("popstate", checkUrl);
+    const interval = setInterval(checkUrl, 1000);
+    return () => {
+      window.removeEventListener("popstate", checkUrl);
+      clearInterval(interval);
+    };
+  }, [loadForCurrentPage]);
+
+  // Position tracking — only while pins exist. The MutationObserver in
+  // particular fires on every page mutation; keeping it disconnected on
+  // pin-free pages avoids paying that cost on busy SPAs.
+  const hasPins = pins.length > 0;
   React.useEffect(() => {
     recompute();
+    if (!hasPins) return;
     let rafId: number | null = null;
     const schedule = () => {
       if (rafId != null) return;
@@ -177,21 +195,16 @@ export function useComments() {
 
     window.addEventListener("scroll", schedule, { capture: true, passive: true });
     window.addEventListener("resize", schedule);
-    window.addEventListener("popstate", schedule);
 
     // DOM mutations: re-resolve selectors (throttled) — this is what re-binds
-    // pins after a framework re-render replaces the anchor node. Also detect
-    // SPA URL changes here, since pushState doesn't fire any event we can see.
+    // pins after a framework re-render replaces the anchor node. The element
+    // cache is NOT flushed here: resolveElement already drops entries whose
+    // node left the document, so connected anchors keep their cached lookup.
     let mutationTimer: ReturnType<typeof setTimeout> | null = null;
     const observer = new MutationObserver(() => {
       if (mutationTimer) return;
       mutationTimer = setTimeout(() => {
         mutationTimer = null;
-        if (pageKey() !== pageKeyRef.current) {
-          void loadForCurrentPage();
-          return;
-        }
-        elementCacheRef.current.clear();
         recompute();
       }, MUTATION_THROTTLE_MS);
     });
@@ -200,12 +213,11 @@ export function useComments() {
     return () => {
       window.removeEventListener("scroll", schedule, { capture: true } as EventListenerOptions);
       window.removeEventListener("resize", schedule);
-      window.removeEventListener("popstate", schedule);
       observer.disconnect();
       if (rafId != null) cancelAnimationFrame(rafId);
       if (mutationTimer) clearTimeout(mutationTimer);
     };
-  }, [recompute, loadForCurrentPage]);
+  }, [hasPins, recompute]);
 
   // Pins changed (add/delete) → positions for new pins.
   React.useEffect(() => {
@@ -278,6 +290,23 @@ export function useComments() {
     },
     [persistSoon],
   );
+
+  /** Close the composer; a never-saved (empty-text) pin is dropped — the
+   * single owner of the cancel semantics, shared by the composer's Cancel /
+   * Esc and the panel-level Escape chain. */
+  const cancelActivePin = React.useCallback(() => {
+    setActivePinId((cur) => {
+      if (cur) {
+        const pin = pinsRef.current.find((p) => p.id === cur);
+        if (pin && !pin.text.trim()) {
+          elementCacheRef.current.delete(cur);
+          setPins((p) => p.filter((it) => it.id !== cur));
+          persistSoon();
+        }
+      }
+      return null;
+    });
+  }, [persistSoon]);
 
   const clearPage = React.useCallback(() => {
     elementCacheRef.current.clear();
@@ -435,12 +464,12 @@ export function useComments() {
     activePinId,
     setActivePinId,
     sending,
-    loaded,
     unresolvedCount,
     placePin,
     updateText,
     toggleResolved,
     deletePin,
+    cancelActivePin,
     clearPage,
     sendAll,
     scrollToPin,

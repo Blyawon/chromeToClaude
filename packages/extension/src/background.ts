@@ -75,21 +75,6 @@ async function captureVisibleBitmap(tabId: number): Promise<ImageBitmap | null> 
   }
 }
 
-async function captureElementScreenshot(
-  tabId: number,
-  box: { x: number; y: number; w: number; h: number },
-  dpr: number,
-  pin?: PinMarker,
-): Promise<string | null> {
-  const bitmap = await captureVisibleBitmap(tabId);
-  if (!bitmap) return null;
-  try {
-    return await cropBitmap(bitmap, box, dpr, pin);
-  } finally {
-    bitmap.close();
-  }
-}
-
 function drawPinMarker(
   ctx: OffscreenCanvasRenderingContext2D,
   px: number,
@@ -206,28 +191,6 @@ async function postEnqueue(
   }
 }
 
-async function enqueue(
-  tabId: number,
-  incoming: EnqueuePayload,
-  dpr: number,
-): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
-  const token = await ensurePaired();
-  if (!token) {
-    return {
-      ok: false,
-      error: "daemon offline or pairing failed — run `chrome-to-claude start`",
-    };
-  }
-
-  // Don't mutate the caller's payload — construct a local copy and attach
-  // the screenshot there.
-  let screenshot = incoming.screenshotPng;
-  if (!screenshot && incoming.boundingBox) {
-    screenshot = await captureElementScreenshot(tabId, incoming.boundingBox, dpr);
-  }
-  return postEnqueue(token, { ...incoming, screenshotPng: screenshot });
-}
-
 export type BatchItem = { payload: EnqueuePayload; pinMarker?: PinMarker };
 export type BatchResult = {
   ok: boolean;
@@ -291,8 +254,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg?.type === "enqueue") {
+    // Single enqueue is the one-item batch — one capture/crop/POST pipeline.
     const dpr = typeof msg.dpr === "number" && msg.dpr > 0 ? msg.dpr : 1;
-    enqueue(tabId, msg.payload as EnqueuePayload, dpr).then(sendResponse);
+    enqueueBatch(tabId, [{ payload: msg.payload as EnqueuePayload }], dpr).then((batch) => {
+      const first = batch.results[0];
+      sendResponse(
+        first?.ok
+          ? first
+          : { ok: false, error: batch.error ?? (first && !first.ok ? first.error : "send failed") },
+      );
+    });
     return true;
   }
   if (msg?.type === "enqueue-batch") {

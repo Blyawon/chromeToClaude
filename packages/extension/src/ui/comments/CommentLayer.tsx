@@ -73,11 +73,7 @@ export function CommentLayer({ store }: { store: CommentsStore }) {
             }
             store.setActivePinId(null);
           }}
-          onCancel={() => {
-            // Brand-new empty pin abandoned → drop it (Figma behavior).
-            if (!activePin.text.trim()) store.deletePin(activePin.id);
-            store.setActivePinId(null);
-          }}
+          onCancel={store.cancelActivePin}
           onToggleResolved={() => store.toggleResolved(activePin.id)}
           onDelete={() => store.deletePin(activePin.id)}
         />

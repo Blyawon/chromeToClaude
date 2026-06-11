@@ -276,7 +276,6 @@ export async function runTool(name: string, args: Record<string, unknown>): Prom
         }
         const content: McpContent[] = [];
         const ids: string[] = [];
-        const markErrors: string[] = [];
         for (const [url, items] of byUrl) {
           items.sort((a, b) => {
             const an = a.commentIndex ?? Number.MAX_SAFE_INTEGER;
@@ -293,10 +292,12 @@ export async function runTool(name: string, args: Record<string, unknown>): Prom
             if (sel.screenshotPng) {
               content.push({ type: "image", data: sel.screenshotPng, mimeType: "image/png" });
             }
-            const markErr = await tryMarkDelivered(sel.id);
-            if (markErr) markErrors.push(`${sel.id}: ${markErr}`);
           }
         }
+        // Independent loopback POSTs — no reason to serialize them.
+        const markErrors = (await Promise.all(ids.map(tryMarkDelivered))).filter(
+          (e): e is string => e !== null,
+        );
         const footer = [
           `Implement each item above, then call mark_applied for each id: ${ids.join(", ")}.`,
         ];
