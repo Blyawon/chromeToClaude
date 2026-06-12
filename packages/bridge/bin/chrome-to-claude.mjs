@@ -12,4 +12,6 @@ const entry = resolve(here, "../src/cli.ts");
 const child = spawn(process.execPath, [tsxBin, entry, ...process.argv.slice(2)], {
   stdio: "inherit",
 });
-child.on("exit", (code) => process.exit(code ?? 0));
+// `code` is null when the child was killed by a signal — propagate failure
+// instead of masking it as success.
+child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));

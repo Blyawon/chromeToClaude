@@ -21,7 +21,9 @@ function validateHostPrefs(v: unknown): HostPrefs | null {
   if (!v || typeof v !== "object") return null;
   const raw = v as Record<string, unknown>;
   const out: HostPrefs = {};
-  if (isFiniteNumber(raw.width)) out.width = raw.width;
+  // Match the panel's live resize clamp [280, 440] so a corrupt/legacy value
+  // can't restore an unusable panel width.
+  if (isFiniteNumber(raw.width) && raw.width >= 280 && raw.width <= 440) out.width = raw.width;
   if (raw.position && typeof raw.position === "object") {
     const pos = raw.position as Record<string, unknown>;
     if (isFiniteNumber(pos.x) && isFiniteNumber(pos.y)) {

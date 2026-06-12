@@ -2,6 +2,7 @@ import * as React from "react";
 import {
   Crosshair,
   GripVertical,
+  MessageCircle,
   MoreHorizontal,
   Redo2,
   Undo2,
@@ -15,7 +16,9 @@ export interface HeaderProps {
   tag: string;
   componentName?: string;
   picking: boolean;
+  commenting: boolean;
   onTogglePicker: () => void;
+  onToggleComments: () => void;
   onClose: () => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -29,7 +32,9 @@ export function Header({
   tag,
   componentName,
   picking,
+  commenting,
   onTogglePicker,
+  onToggleComments,
   onClose,
   onUndo,
   onRedo,
@@ -99,6 +104,22 @@ export function Header({
         shortcut="cmd shift e"
         onClick={onTogglePicker}
         active={picking}
+        size="md"
+      />
+      <IconButton
+        icon={
+          <motion.span
+            animate={commenting ? { scale: [1, 1.2, 1] } : { scale: 1 }}
+            transition={commenting ? { repeat: Infinity, duration: 1.2, ease: "easeInOut" } : {}}
+            className="flex items-center justify-center"
+          >
+            <MessageCircle size={13} />
+          </motion.span>
+        }
+        label={commenting ? "Commenting… (Esc exits)" : "Comment mode"}
+        shortcut="c"
+        onClick={onToggleComments}
+        active={commenting}
         size="md"
       />
       <IconButton

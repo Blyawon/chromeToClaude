@@ -13,8 +13,17 @@ const GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
     title: "Global",
     items: [
       ["Toggle panel", "cmd shift e"],
+      ["Comment mode", "cmd shift c"],
       ["Command palette", "cmd k"],
       ["Close / cancel", "esc"],
+    ],
+  },
+  {
+    title: "Comments",
+    items: [
+      ["Toggle comment mode", "c"],
+      ["Save comment", "cmd enter"],
+      ["Discard / exit", "esc"],
     ],
   },
   {

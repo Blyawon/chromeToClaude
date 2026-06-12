@@ -210,6 +210,32 @@ type Selection = EnqueuePayload & {
 };
 ```
 
+Optional comment fields (v0.2+, backward compatible — old rows simply
+lack them):
+
+```ts
+kind?: "selection" | "comment";     // absent ⇒ "selection"
+anchor?: { xPct: number; yPct: number } | null;  // pin position inside the element (0..1)
+commentIndex?: number | null;       // the pin's display number on the page
+```
+
+### Comment mode
+
+The extension's Figma-style comment pins live entirely client-side until
+sent: per-page-URL pin sets are stored under
+`chrome.storage.local["chrome-to-claude:comments:v1"]` (max 100 pins/page,
+50 pages, oldest pages evicted). Each pin stores its selector, anchor
+fraction, fallback page coordinates, comment text, and an element snapshot
+(tag/classes/outerHTML/framework) so it can be sent even after the element
+disappears.
+
+"Send all" goes through a dedicated `enqueue-batch` service-worker message:
+the SW calls `captureVisibleTab` **once** (the API is rate-limited to ~2
+calls/s), crops every pin's padded bounding box from the same bitmap, draws
+the numbered pin marker onto each crop, and POSTs the items to `/enqueue`
+sequentially as `kind: "comment"` payloads. The `get_pending_feedback` MCP
+tool then returns them grouped by page and ordered by pin number.
+
 `validateEnqueuePayload` in
 [`packages/shared/protocol.ts`](../packages/shared/protocol.ts) is a
 hand-rolled, no-dep runtime validator the bridge applies before insert.

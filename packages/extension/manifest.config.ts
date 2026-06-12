@@ -35,5 +35,9 @@ export default defineManifest({
       suggested_key: { default: "Ctrl+Shift+E", mac: "Command+Shift+E" },
       description: "Toggle the element picker overlay",
     },
+    "toggle-comment-mode": {
+      suggested_key: { default: "Ctrl+Shift+C", mac: "Command+Shift+C" },
+      description: "Toggle Figma-style comment mode",
+    },
   },
 });

@@ -16,7 +16,12 @@ function uniqueInParent(el: Element, selector: string): boolean {
 
 function segmentFor(el: Element): string {
   const testid = el.getAttribute("data-testid");
-  if (testid) return `[data-testid="${testid.replace(/"/g, '\\"')}"]`;
+  // Escape backslashes before quotes — quoting only `"` would let a literal
+  // backslash in the attribute produce an invalid selector string.
+  if (testid) {
+    const escaped = testid.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    return `[data-testid="${escaped}"]`;
+  }
 
   if (el.id && /^[A-Za-z][\w-]*$/.test(el.id)) {
     return `#${escapeIdent(el.id)}`;

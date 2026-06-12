@@ -13,12 +13,21 @@ export interface ElementMetaProps {
 
 export function ElementMeta({ selector, framework }: ElementMetaProps) {
   const [copied, setCopied] = React.useState<"selector" | "source" | null>(null);
+  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
 
   const copy = async (text: string, kind: "selector" | "source") => {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(kind);
-      setTimeout(() => setCopied(null), 1200);
+      // Rapid successive copies must not let an old timer clear the new state.
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied(null), 1200);
     } catch {}
   };
 

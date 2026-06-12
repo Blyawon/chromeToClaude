@@ -6,6 +6,7 @@ import {
   Eraser,
   FileCode2,
   Keyboard,
+  MessageCircle,
   Redo2,
   RotateCcw,
   Send,
@@ -26,6 +27,9 @@ import { DaemonBanner } from "./components/DaemonBanner";
 import { ShortcutOverlay } from "./components/ShortcutOverlay";
 import { CommandPalette, type CommandItem } from "./components/CommandPalette";
 import { QueueList } from "./components/QueueList";
+import { CommentLayer } from "./comments/CommentLayer";
+import { CommentList } from "./comments/CommentList";
+import { useComments } from "./comments/useComments";
 import { SectionErrorBoundary } from "./components/SectionErrorBoundary";
 import { TypographySection } from "./components/sections/TypographySection";
 import { LayoutSection } from "./components/sections/LayoutSection";
@@ -40,15 +44,20 @@ import { AddToPromptContext } from "./primitives/PropertyInput";
 
 export interface AppHandle {
   rePick(): void;
+  toggleCommentMode(): void;
 }
 
 export interface AppProps {
   shadowRoot: ShadowRoot;
   initialTarget: HTMLElement;
-  startPicker: (onPick: (el: HTMLElement) => void) => void;
+  startPicker: (
+    onPick: (el: HTMLElement, ev?: MouseEvent) => void,
+    onCancel?: () => void,
+  ) => void;
   stopPicker: () => void;
   onClose: () => void;
   apiRef?: React.MutableRefObject<AppHandle | null>;
+  startInCommentMode?: boolean;
 }
 
 const DEFAULT_WIDTH = 320;
@@ -81,11 +90,22 @@ export function App({
   stopPicker,
   onClose,
   apiRef,
+  startInCommentMode,
 }: AppProps) {
   const store = useInspectorStore({ initialTarget });
+  const comments = useComments();
   const [prompt, setPrompt] = React.useState("");
   const [sending, setSending] = React.useState(false);
   const [toast, setToast] = React.useState<{ key: number; msg: string; variant?: "default" | "error" | "success" } | null>(null);
+  // Monotonic toast keys — Date.now() collides when two toasts fire in the
+  // same millisecond, which breaks the exit/enter animation.
+  const toastKeyRef = React.useRef(0);
+  const showToast = React.useCallback(
+    (msg: string, variant: "default" | "error" | "success" = "default") => {
+      setToast({ key: ++toastKeyRef.current, msg, variant });
+    },
+    [],
+  );
   const [width, setWidth] = React.useState(DEFAULT_WIDTH);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
@@ -120,23 +140,65 @@ export function App({
 
   const rePick = React.useCallback(() => {
     store.setMode("picking");
-    startPicker((el) => {
-      store.setTarget(el);
-      store.setMode("idle");
-    });
+    startPicker(
+      (el) => {
+        store.setTarget(el);
+        store.setMode("idle");
+      },
+      () => store.setMode("idle"),
+    );
   }, [store, startPicker]);
+
+  const toggleCommentMode = React.useCallback(() => {
+    if (store.mode === "commenting") {
+      stopPicker();
+      store.setMode("idle");
+    } else {
+      // startPicker below (in the arming effect) replaces any active pick
+      // session, so just flip the mode.
+      store.setMode("commenting");
+    }
+  }, [store, stopPicker]);
+
+  // Comment placement: while in comment mode with no composer open, the
+  // shared picker is armed to drop a pin on click. Placing a pin opens the
+  // composer (activePinId set) which disarms; closing it re-arms — Figma's
+  // "stay in comment mode until Esc" behavior.
+  // NOTE: `store` itself is a fresh object every render — depend only on the
+  // stable pieces, or this effect would re-arm the picker on every render.
+  const { mode, setMode } = store;
+  const { placePin, activePinId: activeCommentId } = comments;
+  React.useEffect(() => {
+    if (mode !== "commenting") return;
+    if (activeCommentId) {
+      stopPicker();
+      return;
+    }
+    startPicker(
+      (el, ev) => {
+        placePin(el, ev);
+      },
+      () => setMode("idle"),
+    );
+  }, [mode, activeCommentId, placePin, setMode, startPicker, stopPicker]);
+
+  React.useEffect(() => {
+    if (startInCommentMode) store.setMode("commenting");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   React.useEffect(() => {
     if (!apiRef) return;
-    apiRef.current = { rePick };
+    const handle: AppHandle = { rePick, toggleCommentMode };
+    apiRef.current = handle;
     return () => {
-      if (apiRef.current?.rePick === rePick) apiRef.current = null;
+      if (apiRef.current === handle) apiRef.current = null;
     };
-  }, [apiRef, rePick]);
+  }, [apiRef, rePick, toggleCommentMode]);
 
   React.useEffect(() => {
     return () => {
-      if (store.mode === "picking") stopPicker();
+      if (store.mode !== "idle") stopPicker();
     };
   }, [store.mode, stopPicker]);
 
@@ -149,15 +211,31 @@ export function App({
     }
   };
 
+  const onSendComments = React.useCallback(async () => {
+    if (comments.sending) return;
+    const res = await comments.sendAll();
+    if (res.ok) {
+      showToast(
+        `Sent ${res.sent} comment${res.sent === 1 ? "" : "s"} to Claude` +
+          (res.skippedEmpty > 0 ? ` (${res.skippedEmpty} empty skipped)` : ""),
+        "success",
+      );
+    } else if (res.sent > 0) {
+      showToast(`Sent ${res.sent}, ${res.failed} failed — ${res.error ?? "unknown error"}`, "error");
+    } else {
+      showToast(res.error ?? "failed to send comments", "error");
+    }
+  }, [comments, showToast]);
+
   const onAddToQueue = React.useCallback(() => {
     const res = store.addToQueue(prompt);
     if (res.ok) {
       setPrompt("");
-      setToast({ key: Date.now(), msg: `Added to queue`, variant: "success" });
+      showToast("Added to queue", "success");
     } else {
-      setToast({ key: Date.now(), msg: res.error, variant: "error" });
+      showToast(res.error, "error");
     }
-  }, [store, prompt]);
+  }, [store, prompt, showToast]);
 
   const onSendQueue = React.useCallback(async () => {
     if (sending) return;
@@ -166,15 +244,15 @@ export function App({
     const res = await store.sendQueue();
     setSending(false);
     if (res.ok) {
-      setToast({
-        key: Date.now(),
-        msg: `Sent ${res.sent} selection${res.sent === 1 ? "" : "s"} to Claude`,
-        variant: "success",
-      });
+      showToast(`Sent ${res.sent} selection${res.sent === 1 ? "" : "s"} to Claude`, "success");
+    } else if (res.sent > 0) {
+      // Partial failure: say exactly how many made it so the user knows what
+      // is left in the queue.
+      showToast(`Sent ${res.sent}, ${res.failed} failed — kept in queue`, "error");
     } else {
-      setToast({ key: Date.now(), msg: res.error, variant: "error" });
+      showToast(res.error, "error");
     }
-  }, [sending, store]);
+  }, [sending, store, showToast]);
 
   // Add-to-prompt: single edit
   const handleAddEditToPrompt = React.useCallback(
@@ -193,11 +271,11 @@ export function App({
       if (oldV !== newV) lines.push(formatEditSnippet(prop, oldV, newV));
     }
     if (lines.length === 0) {
-      setToast({ key: Date.now(), msg: "No edits yet", variant: "error" });
+      showToast("No edits yet", "error");
       return;
     }
     setPrompt((prev) => appendLinesToPrompt(prev, lines));
-  }, [store.edited, store.baseline]);
+  }, [store.edited, store.baseline, showToast]);
 
   // Hotkeys — kept intentionally minimal. Everything else lives in the palette.
   // Undo/redo are scoped OUT of editable fields so they don't hijack native
@@ -205,7 +283,11 @@ export function App({
   useHotkey("mod+z", () => store.undo());
   useHotkey(["mod+shift+z", "mod+y"], () => store.redo());
   useHotkey("mod+k", () => setPaletteOpen((v) => !v), { allowInEditable: true });
+  // mod+enter also works inside the prompt textarea (handled there directly);
+  // this registration makes it work with focus anywhere else in the panel.
+  useHotkey("mod+enter", () => onAddToQueue());
   useHotkey("mod+shift+enter", () => void onSendQueue(), { allowInEditable: true });
+  useHotkey("c", () => toggleCommentMode());
   // Listen on the `?` character directly — "shift+/" doesn't produce `?` on
   // non-US keyboard layouts (e.g. DE/FR), which broke the help overlay there.
   useHotkey("?", () => setShortcutsOpen((v) => !v));
@@ -220,7 +302,13 @@ export function App({
         setShortcutsOpen(false);
         return;
       }
-      if (store.mode === "picking") {
+      if (activeCommentId) {
+        // Fires in capture phase, before the composer's own key handler —
+        // cancelActivePin owns the "drop never-saved pins" semantics.
+        comments.cancelActivePin();
+        return;
+      }
+      if (store.mode !== "idle") {
         stopPicker();
         store.setMode("idle");
         return;
@@ -301,11 +389,32 @@ export function App({
   // Pull stable function refs off the store so the palette items only
   // re-memoize when the user actually changes target / framework / selector.
   const { undo, redo, resetAll, clearQueue } = store;
+  const { clearPage: clearComments, unresolvedCount } = comments;
   const commands: CommandItem[] = React.useMemo(
     () => [
       { id: "pick", label: "Pick new element", shortcut: "cmd shift e", group: "Actions", icon: <Crosshair size={13} />, run: () => rePick() },
+      { id: "comment-mode", label: "Toggle comment mode", shortcut: "c", group: "Actions", icon: <MessageCircle size={13} />, keywords: ["pin", "feedback", "annotate"], run: () => toggleCommentMode() },
       { id: "add", label: "Add prompt to queue", shortcut: "cmd enter", group: "Actions", icon: <Plus size={13} />, run: () => onAddToQueue() },
       { id: "send-all", label: "Send queue to Claude", shortcut: "cmd shift enter", group: "Actions", icon: <Send size={13} />, run: () => void onSendQueue() },
+      ...(unresolvedCount > 0
+        ? [
+            {
+              id: "send-comments",
+              label: `Send ${unresolvedCount} comment${unresolvedCount === 1 ? "" : "s"} to Claude`,
+              group: "Actions",
+              icon: <Send size={13} />,
+              keywords: ["feedback", "pins"],
+              run: () => void onSendComments(),
+            } as CommandItem,
+            {
+              id: "clear-comments",
+              label: "Clear comments on this page",
+              group: "Edits",
+              icon: <Eraser size={13} />,
+              run: () => clearComments(),
+            } as CommandItem,
+          ]
+        : []),
       { id: "include-edits", label: "Include all edits in prompt", group: "Actions", icon: <Sparkles size={13} />, run: () => handleIncludeAllEdits() },
       { id: "undo", label: "Undo", shortcut: "cmd z", group: "Edits", icon: <Undo2 size={13} />, run: () => undo() },
       { id: "redo", label: "Redo", shortcut: "cmd shift z", group: "Edits", icon: <Redo2 size={13} />, run: () => redo() },
@@ -327,7 +436,7 @@ export function App({
         : []),
       { id: "shortcuts", label: "Show keyboard shortcuts", shortcut: "?", group: "Help", icon: <Keyboard size={13} />, run: () => setShortcutsOpen(true) },
     ],
-    [rePick, selector, framework, onAddToQueue, onSendQueue, handleIncludeAllEdits, undo, redo, resetAll, clearQueue],
+    [rePick, toggleCommentMode, selector, framework, onAddToQueue, onSendQueue, onSendComments, handleIncludeAllEdits, undo, redo, resetAll, clearQueue, clearComments, unresolvedCount],
   );
 
   return (
@@ -359,7 +468,9 @@ export function App({
                 tag={tag}
                 componentName={framework.type !== "none" ? framework.componentName : undefined}
                 picking={store.mode === "picking"}
+                commenting={store.mode === "commenting"}
                 onTogglePicker={onTogglePicker}
+                onToggleComments={toggleCommentMode}
                 onClose={onClose}
                 onUndo={() => store.undo()}
                 onRedo={() => store.redo()}
@@ -372,6 +483,7 @@ export function App({
               <DaemonBanner />
 
               <div className="flex-1 min-h-0 overflow-y-auto scroll-panel">
+                <CommentList store={comments} onSendAll={() => void onSendComments()} />
                 <QueueList
                   queue={store.queue}
                   sending={sending}
@@ -417,6 +529,8 @@ export function App({
                 )}
               </AnimatePresence>
             </motion.div>
+
+            <CommentLayer store={comments} />
 
             <CommandPalette
               open={paletteOpen}

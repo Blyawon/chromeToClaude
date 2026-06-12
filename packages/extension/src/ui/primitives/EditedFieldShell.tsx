@@ -76,6 +76,14 @@ function EditedActions({
   const [addedFlash, setAddedFlash] = React.useState(false);
   const visible = edited && (canAddToPrompt || Boolean(onReset));
 
+  // Auto-clear the flash; effect-managed so rapid clicks restart the timer
+  // and unmount never leaves a dangling setState.
+  React.useEffect(() => {
+    if (!addedFlash) return;
+    const id = setTimeout(() => setAddedFlash(false), 800);
+    return () => clearTimeout(id);
+  }, [addedFlash]);
+
   return (
     <AnimatePresence>
       {visible && (
@@ -104,7 +112,6 @@ function EditedActions({
                   addToPrompt.currentValue,
                 );
                 setAddedFlash(true);
-                setTimeout(() => setAddedFlash(false), 800);
               }}
               aria-label="Add this change to the prompt"
               title="Add to prompt"
